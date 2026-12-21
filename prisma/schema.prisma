@@ -1,0 +1,48 @@
+generator client {
+ provider = "prisma-client-js"
+}
+datasource db {
+ provider = "postgresql"
+ url = env("DATABASE_URL")
+}
+model User {
+ id String @id @default(uuid())
+ email String? @unique
+ sessions Session[]
+ records Assessment[]
+ orders Order[]
+ subscription Subscription?
+}
+model Session {
+ id String @id @default(uuid())
+ uid String
+ user User @relation(fields:[uid],references:[id])
+ expires DateTime
+}
+model Assessment {
+ id String @id @default(uuid())
+ uid String
+ user User @relation(fields:[uid],references:[id])
+ draft String? @unique
+ version Int @default(0)
+ answers Json
+ report Report?
+ created DateTime @default(now())
+}
+model Report {
+ id String @id
+ record Assessment @relation(fields:[id],references:[id])
+ result Json
+}
+model Subscription {
+ uid String @id
+ user User @relation(fields:[uid],references:[id])
+ until DateTime
+}
+model Order {
+ id String @id @default(uuid())
+ uid String
+ user User @relation(fields:[uid],references:[id])
+ months Int
+ paid Boolean @default(false)
+}

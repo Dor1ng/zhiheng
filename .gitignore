@@ -1,0 +1,12 @@
+node_modules
+.next
+.env*
+*.db*
+*.tsbuildinfo
+next-env.d.ts
+
+local.prisma
+.pg-*/
+.test-site/
+*.log
+.demo-sessions.json

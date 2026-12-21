@@ -1,0 +1,38 @@
+{
+  "name": "zhiheng",
+  "version": "1.0.0",
+  "description": "",
+  "private": true,
+  "scripts": {
+    "test": "node --test health.test.mjs && npm run check",
+    "unit": "node --test health.test.mjs",
+    "postinstall": "prisma generate",
+    "dev": "next dev --webpack",
+    "build": "next build --webpack",
+    "demo": "node local.mjs --demo",
+    "demo:fixtures": "node fixtures.mjs",
+    "start": "next start",
+    "local": "node local.mjs",
+    "verify": "npm run build && npm run unit && node local.mjs --test --production",
+    "check": "node local.mjs --test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "next": "^16.5.3",
+    "prettier": "^3.10.3",
+    "prisma": "^6.19.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^19.0.0-beta.20",
+    "playwright": "^1.66.1"
+  }
+}

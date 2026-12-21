@@ -1,0 +1,11 @@
+*
+!package.json
+!package-lock.json
+!prisma/
+!prisma/**
+!public/
+!public/**
+!app/
+!app/**
+!tsconfig.json
+!health.ts

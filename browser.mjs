@@ -1,0 +1,129 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+const browser = await chromium.launch(
+  process.platform === "win32" ? { channel: "chrome" } : {},
+);
+try {
+  for (const goal of [0, 1, 2]) {
+    const maintain = goal === 2,
+      gain = goal === 1;
+    const p = await browser.newPage({
+      viewport: { width: maintain ? 1366 : gain ? 768 : 390, height: 844 },
+    });
+    p.setDefaultTimeout(10000);
+    const click = (name) =>
+      p.getByRole("button", { name, exact: true }).click();
+    p.on("dialog", (d) => d.accept());
+    p.on("pageerror", (e) => console.log(e.message));
+    await p.goto(process.env.TEST_URL || "http://127.0.0.1:3017", {
+      timeout: 90000,
+    });
+    await p.locator(".goals button").nth(goal).click();
+    await p.getByRole("checkbox").check();
+    await click("继续 →");
+    for (let i = 1; i < 16; i++) {
+      if (maintain && i === 5) continue;
+      if (i === 6 || i === 10) await click("继续填写");
+
+      const title = (await import("./health.ts")).questions[i][0];
+      await p.getByRole("heading", { name: title, exact: true }).waitFor();
+      if (i === 3) {
+        await p.reload();
+        await p.getByRole("heading", { name: title, exact: true }).waitFor();
+      }
+      const value = { 1: 25, 3: 175, 4: gain ? 55 : 80, 5: gain ? 60 : 72 }[i];
+      if (value) {
+        assert.equal(
+          await p.locator(".quantity b").innerText(),
+          i === 1 ? "周岁" : i === 3 ? "cm" : "kg",
+        );
+        if (i === 1) {
+          await p.locator(".quantity input").fill("17");
+          assert.match(await p.locator("#range").innerText(), /18～65/);
+          assert.ok(
+            await p.getByRole("button", { name: "继续 →" }).isDisabled(),
+          );
+        }
+      }
+      if (value) await p.locator(".quantity input").fill(String(value));
+      else await p.locator("fieldset div button").first().click();
+      if (i === (maintain ? 4 : 5)) {
+        await p.getByLabel("自定周期").fill("105");
+        assert.ok(await p.getByRole("button", { name: "继续 →" }).isDisabled());
+        await click("8 周");
+        if (!maintain) await p.getByText(/将这天作为阶段检查点/).waitFor();
+      }
+      await click("继续 →");
+    }
+    await p.locator(".groups").waitFor();
+    assert.equal(await p.locator(".groups section").count(), 3);
+    assert.equal(await p.locator(".groups button").count(), maintain ? 15 : 16);
+    assert.ok(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await click("修改年龄");
+    await p.locator(".quantity input").fill("26");
+    await click("继续 →");
+    await p.getByText("26 周岁").waitFor();
+    await p.getByText(/8 周 ·/).waitFor();
+    await click("生成报告");
+    await p.locator(".reportPeriod").filter({ hasText: "8 周" }).waitFor();
+    await p.getByText("解锁完整报告").waitFor();
+    assert.equal(await p.locator(".insights").count(), 0);
+    await click("登录");
+    if (process.env.PROD_DEMO === "1") await click("确认绑定并进入演示");
+    else {
+      await p
+        .getByPlaceholder("name@example.com")
+        .fill(crypto.randomUUID() + "@example.com");
+      await click("获取验证码");
+      await p
+        .getByPlaceholder("输入验证码")
+        .fill(await p.locator("b").innerText());
+      await p.getByRole("checkbox").check();
+      await click("验证并登录");
+    }
+    await p.getByText("退出登录").waitFor();
+    await click("1 个月 · ¥29.9");
+    await p
+      .getByText(
+        maintain ? /每日消耗构成/ : gain ? /预计 140 天/ : /预计 112 天/,
+      )
+      .waitFor();
+    await p.reload();
+    await p
+      .getByText(
+        maintain ? /每日消耗构成/ : gain ? /预计 140 天/ : /预计 112 天/,
+      )
+      .waitFor();
+    assert.equal(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+      true,
+    );
+    console.log(
+      "PASS",
+      maintain ? "desktop maintain" : gain ? "tablet gain" : "mobile reduction",
+      process.env.PROD_DEMO === "1"
+        ? "demo + pay + refresh"
+        : "OTP + pay + refresh",
+    );
+    assert.equal(await p.locator(".week li").count(), 7);
+    assert.equal(await p.locator(".signals>div").count(), 5);
+    await p.locator(".decision button").nth(1).click();
+    assert.equal(await p.locator(".decision [aria-pressed=true]").count(), 1);
+    await click("会员中心");
+    await click("查看报告");
+    await click("管理历史报告");
+    await click("删除");
+    await p.getByText("还没有历史报告。").waitFor();
+    await click("开始测评");
+    await p.locator(".goals").waitFor();
+    await p.close();
+  }
+} finally {
+  await browser.close();
+}
