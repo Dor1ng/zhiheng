@@ -1,13 +1,6 @@
-import { randomInt } from "node:crypto";
+import { human, authenticate, limit, invalid } from "./auth";
 import type { Operation } from "./endpoints";
-const shared = globalThis as typeof globalThis & {
-  zhCodes?: Map<string, { email: string; code: string; expires: number }>;
-  zhDb?: PrismaClient;
-};
-const codes = (shared.zhCodes ??= new Map<
-  string,
-  { email: string; code: string; expires: number }
->());
+const shared = globalThis as typeof globalThis & { zhDb?: PrismaClient };
 import { PrismaClient } from "@prisma/client";
 import { cookies } from "next/headers";
 import {
@@ -29,16 +22,17 @@ const allowed: Record<Operation, string[]> = {
   subscription: [],
   deleteReport: [],
   logout: [],
-  code: ["email"],
-  login: ["email", "code", "claim", "keep"],
-  demo: ["claim"],
+  code: ["email", "token"],
+  login: ["email", "code", "claim", "keep", "recover"],
+  demo: ["claim", "token"],
   order: ["months"],
   pay: ["orderId"],
-  start: ["id", "version", "confirm", "reuse"],
+  start: ["token", "id", "version", "confirm", "reuse"],
   save: ["index", "version", "value", "weeks"],
   submit: ["version"],
 };
 const demo = process.env.ZHIHENG_DEMO === "1";
+const emailLogin = !demo || process.env.DEMO_EMAIL_LOGIN === "1";
 const local =
   process.env.NODE_ENV === "development" &&
   process.env.LOCAL_LOGIN === "true" &&
@@ -107,7 +101,7 @@ export async function handle(req: Request, op: Operation, id?: string) {
     )
       fail("请求字段错误");
     const x = { ...input, op, id: id ?? input.id, reportId: id };
-    for (const k of ["claim", "reuse", "confirm"])
+    for (const k of ["claim", "reuse", "confirm", "recover"])
       if (k in x && typeof x[k] !== "boolean") fail("需要布尔值");
     if ("keep" in x && !["guest", "account"].includes(x.keep))
       fail("草稿选择错误");
@@ -121,6 +115,35 @@ export async function handle(req: Request, op: Operation, id?: string) {
     )
       fail("周期错误");
     if (x.id !== undefined && typeof x.id !== "string") fail("编号错误");
+    const ip =
+      process.env.TRUST_PROXY === "1"
+        ? req.headers.get("x-real-ip") || "unknown"
+        : "direct";
+    if (op === "demo" && !demo) fail("演示模式未开启", 403);
+    if (["demo", "code", "start"].includes(op)) await human(op, x.token);
+    if (op === "demo" || op === "start" || op === "order")
+      await limit(db, op, ip, op === "demo" ? 10 : 30);
+    if (op === "demo" || op === "start")
+      await limit(db, "creation", "all", 1000);
+    let proof;
+    if (op === "code" || op === "login") {
+      if (!emailLogin) fail("演示环境未启用邮箱登录", 403);
+      proof = await authenticate(
+        db,
+        ip,
+        local,
+        x.email,
+        op === "code",
+        x.code,
+        demo,
+      );
+      if (op === "code")
+        return Response.json(
+          { sent: true },
+          { headers: { "Cache-Control": "no-store" } },
+        );
+    }
+    const verified = proof;
     const result = await db.$transaction(
       async (tx) => {
         let s = await tx.session.findFirst({
@@ -134,11 +157,26 @@ export async function handle(req: Request, op: Operation, id?: string) {
           await tx.session.delete({ where: { id: s.id } });
           uid = undefined;
         }
-        if (!uid) {
-          if (!["state", "logout"].includes(x.op)) fail("请刷新页面", 401);
+        if (!uid && (op === "state" || op === "logout"))
+          return {
+            sid: "",
+            data: {
+              demo,
+              sitekey: process.env.TURNSTILE_SITE_KEY,
+              simulation: local || demo,
+              emailLogin,
+              email: null,
+              member: false,
+              until: null,
+              draft: null,
+              history: [],
+            },
+          };
+        if (!uid && !verified) {
+          if (op !== "start" && op !== "demo") fail("请刷新页面", 401);
           uid = (await tx.user.create({ data: {} })).id;
         }
-        if (x.op === "demo") {
+        if (x.op === "demo" && uid) {
           if (!demo) fail("演示模式未开启", 403);
           if (x.claim !== true) fail("请确认绑定演示资料");
           if ((await tx.user.findUniqueOrThrow({ where: { id: uid } })).email)
@@ -147,38 +185,29 @@ export async function handle(req: Request, op: Operation, id?: string) {
             where: { id: uid },
             data: { email: crypto.randomUUID() + "@demo.invalid" },
           });
-          await tx.session.delete({ where: { id: s!.id } });
+          if (s) await tx.session.delete({ where: { id: s.id } });
           s = null;
         }
-        if (x.op === "login" || x.op === "code") {
-          if (!local) fail("尚未配置邮箱验证服务", 503);
-          if (
-            !s ||
-            typeof x.email !== "string" ||
-            x.email.length > 254 ||
-            !/^\S+@\S+\.\S+$/.test(x.email)
-          )
-            fail("请填写邮箱");
-          const email = x.email.toLowerCase();
-          if (x.op === "code") {
-            const code = String(randomInt(100000, 1000000));
-            codes.set(s.id, { email, code, expires: Date.now() + 300000 });
-            return { sid: s.id, data: { code } };
-          }
-          const challenge = codes.get(s.id);
-          if (
-            !challenge ||
-            challenge.email !== email ||
-            challenge.expires < Date.now() ||
-            challenge.code !== x.code
-          )
-            fail("验证码错误或已过期");
+        if (verified) {
+          const { email, digest } = verified;
+          const consumed = await tx.challenge.deleteMany({
+            where: {
+              email,
+              digest,
+              attempts: { lt: 5 },
+              expires: { gt: new Date() },
+            },
+          });
+          if (!consumed.count) fail(invalid);
+          if (x.recover && !(await tx.user.findUnique({ where: { email } })))
+            fail("此邮箱尚未注册，请选择普通登录");
           const user = await tx.user.upsert({
             where: { email },
             create: { email },
             update: {},
           });
           if (
+            uid &&
             x.claim &&
             !(await tx.user.findUniqueOrThrow({ where: { id: uid } })).email
           ) {
@@ -204,11 +233,13 @@ export async function handle(req: Request, op: Operation, id?: string) {
               data: { uid: user.id },
             });
           }
-          await tx.session.delete({ where: { id: s.id } });
-          codes.delete(s.id);
+          if (s) await tx.session.delete({ where: { id: s.id } });
+          if (x.recover)
+            await tx.session.deleteMany({ where: { uid: user.id } });
           s = null;
           uid = user.id;
         }
+        if (!uid) fail("请登录", 401);
         if (!s || uid !== s.uid)
           s = await tx.session.create({
             data: { uid, expires: new Date(Date.now() + 604800000) },
@@ -221,6 +252,7 @@ export async function handle(req: Request, op: Operation, id?: string) {
         let orderId;
         if (x.op === "order" || x.op === "pay") {
           if (!user.email) fail("请登录", 401);
+          if (!local && !demo) fail("暂未开放支付", 403);
           if (x.op === "order") {
             if (![1, 3, 12].includes(x.months)) fail("套餐错误");
             orderId = (
@@ -377,7 +409,11 @@ export async function handle(req: Request, op: Operation, id?: string) {
           sid: s.id,
           data: {
             demo,
+            sitekey: process.env.TURNSTILE_SITE_KEY,
+            simulation: local || demo,
+            emailLogin,
             email: user.email,
+            temporary: demo && !!user.email?.endsWith("@demo.invalid"),
             member,
             until,
             draft: draft
@@ -395,15 +431,17 @@ export async function handle(req: Request, op: Operation, id?: string) {
       },
       { isolationLevel: "Serializable" },
     );
-    jar.set(cookie, result.sid, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure:
-        process.env.NODE_ENV === "production" &&
-        !(demo && process.env.DEMO_LOOPBACK === "1"),
-      path: "/",
-      maxAge: 604800,
-    });
+    if (op === "logout") jar.delete(cookie);
+    else if (result.sid && result.sid !== jar.get(cookie)?.value)
+      jar.set(cookie, result.sid, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure:
+          process.env.NODE_ENV === "production" &&
+          !(demo && process.env.DEMO_LOOPBACK === "1"),
+        path: "/",
+        maxAge: 604800,
+      });
     return Response.json(result.data, {
       headers: { "Cache-Control": "private, no-store" },
     });

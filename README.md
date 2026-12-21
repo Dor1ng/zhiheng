@@ -2,6 +2,8 @@
 
 [![自动化测试](https://github.com/Dor1ng/zhiheng/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Dor1ng/zhiheng/actions/workflows/test.yml)
 
+**[打开公网评审站](https://43.136.89.131:8443/)**　选择「登录 → 一键体验演示」即可免邮箱体验。评审站也支持邮箱验证。请使用 8443 端口，正式站未开放模拟支付。
+
 游客可以完成减重、增重或维持体重测评，查看摘要和历史记录。确认绑定后，注册账户可以通过模拟支付解锁完整报告。预测是规则估算，仅供产品演示。请使用虚构资料。
 
 [接口手册](API.md) · [数据库结构](prisma/schema.prisma) · [AI 协作复盘](AI-REVIEW.md) · [评审清单](DELIVERY.md)
@@ -17,7 +19,9 @@ npm.cmd run local
 
 打开 [知衡首页](http://127.0.0.1:3017)。脚本自动启动本机 PostgreSQL（55438），应用 Prisma 迁移并启动 Next.js。数据保存在 .pg-local，重启可继续使用。再次启动只需第二条命令。保持终端开启，结束时按 Ctrl+C。
 
-本地开发验证码显示在页面内，不发邮件，也无法证明邮箱归属。请勿对外开放开发服务或数据库。
+本地开发验证码写入 `.env.outbox/小写邮箱.txt`，不发邮件，也无法证明邮箱归属。请勿对外开放开发服务或数据库。
+
+正式邮件登录、人机验证、反向代理限流与数据清理见 [部署说明](deploy/ACCOUNTS.md)。
 
 ### 以生产构建演示
 
@@ -32,10 +36,16 @@ npm.cmd run demo
 
 正式部署演示环境需要单独的 PostgreSQL 和 HTTPS。设置 DATABASE_URL 和 ZHIHENG_DEMO=1，运行 npx prisma migrate deploy、npm run build 和 npm start。公网绝不能设置 DEMO_LOOPBACK 或 LOCAL_LOGIN。普通生产模式默认关闭模拟登录与模拟支付。不要将演示服务连接真实用户库。
 
+### 评审站双登录
+
+在独立评审数据库上同时设置 `ZHIHENG_DEMO=1` 和 `DEMO_EMAIL_LOGIN=1`，配置 SMTP 与独立 OTP_SECRET 后，用户可选择邮箱登录或一键体验。两者均可模拟支付。邮箱账户可以找回，临时体验账户退出即失效。演示数据、订单和会员均独立于正式站。正式站保持 `ZHIHENG_DEMO=0`。
+
+使用 `python deploy/package-review.py` 生成独立安装包。评审站容器项目名为 zhiheng-demo，镜像为 zhiheng-review:dual，反向代理仅绑定 127.0.0.1:8081。安装包不含 .env 和测试邮件模块。部署前先核对 deploy/review-env.py 及 deploy/review-site.conf 的路径、IP 和证书位置。
+
 ## 五分钟验收
 
 1. 用无痕窗口开始减重测评，选择 25 岁男性、175 cm、80 kg。中途刷新，确认能续填。目标填写 72 kg，完成剩余问题并核对答案。
-2. 提交后查看免费摘要。在 3018 点击登录并确认绑定。若用 3017，可用 demo@example.org 和页面验证码，勾选绑定游客记录。
+2. 提交后查看免费摘要。在 3018 点击登录并确认绑定。若用 3017，可用 demo@example.org 和 `.env.outbox/demo@example.org.txt` 里的验证码，勾选绑定游客记录。
 3. 选择季度会员并模拟支付。刷新后应仍能看到完整报告和行动卡片。3017 支持用相同邮箱再次登录查看历史。
 4. 沿用上次信息重测，改为维持体重。目标应自动沿用当前体重，提交后两份报告均可查看。退出后游客无法看到该账户报告。
 
@@ -55,7 +65,37 @@ npm.cmd run demo
 
 右上角进入个人中心（会员显示会员中心）。资料取自最近一次完成的问卷，可按目标筛选及切换时间排序。删除前核对时间与目标。确认后服务端在同一事务中删除该报告与对应答案，不能恢复。其他报告、未完成的草稿和会员状态不受影响。
 
-## 独立重放支付
+## 公网支付重放
+
+评审附件提供三组独立的临时会话。A 组保留免费摘要，B 组已支付，C 组用于模拟回调。请在会话有效期内用 Bash 执行下面的 cURL 命令。将附件中的 sessionId 填入 SID，reportId 填入 REPORT，orderId 填入 ORDER。脚本先读取报告，再向 C 组的同一订单提交两次回调。请勿公开实际凭据。
+
+~~~bash
+BASE='https://43.136.89.131:8443'
+A_SID='替换为A组会话'
+A_REPORT='替换为A组报告'
+B_SID='替换为B组会话'
+B_REPORT='替换为B组报告'
+C_SID='替换为C组会话'
+C_REPORT='替换为C组报告'
+C_ORDER='替换为C组订单'
+report() {
+  curl -fsS -b "demo_sid=$1" "$BASE/api/reports/$2"
+  printf '\n'
+}
+report "$A_SID" "$A_REPORT"
+report "$B_SID" "$B_REPORT"
+report "$C_SID" "$C_REPORT"
+for attempt in 1 2; do
+  curl -fsS -b "demo_sid=$C_SID" -H 'Content-Type: application/json' \
+    --data "{\"orderId\":\"$C_ORDER\"}" "$BASE/pay"
+  printf '\n'
+done
+report "$C_SID" "$C_REPORT"
+~~~
+
+A 组应返回 `locked:true`，且没有 `full`。B 组返回 `locked:false` 和 `full.days=112`。C 组首次支付后 `member` 变为 true，两个支付响应的 `until` 相同。其他评审若已操作 C 组，再次执行仍能检查幂等性。要独立观察首次解锁，可从网页新建体验账户或使用下方本机脚本。会话过期返回 401，请重新生成测试会话。
+
+## 本机独立重放支付
 
 保持演示服务运行，在另一个 PowerShell 窗口进入项目目录。以下脚本仅操作本机演示库，每次生成新的免费、已付费两组虚构会话，并验证重复回调。凭据写入 Git 忽略的 .demo-sessions.json，七天后失效，不要上传。测试使用 free 那一组重放支付，原 paid 组可直接查看完整响应。
 
@@ -91,7 +131,7 @@ erDiagram
     User ||--o| Subscription : holds
 ~~~
 
-数据库定义见 [Prisma schema](prisma/schema.prisma)。报告内容由服务端按会员状态筛选，免费响应不含 full。
+[详细关系图](DELIVERY.md#数据模型) 包含独立的验证码和配额表。数据库定义见 [Prisma schema](prisma/schema.prisma)。报告内容由服务端按会员状态筛选，免费响应不含 full。
 
 ## 测试与边界
 
@@ -103,8 +143,8 @@ erDiagram
 | flow.mjs | 非法 JSON、乱序、旧版本、并发更新、恢复、重复提交、非法数字与对象 | 验证服务端独立于前端校验，且同一版本只能写入一次 |
 | flow.mjs | 登录换会话、跨账户报告及订单、订阅过期、支付前后字段、续费与重复支付 | 验证付费隔离和订单幂等性 |
 | browser.mjs | 390 px 减重、768 px 增重与 1366 px 维持、刷新、改答案、登录、解锁、报告删除 | 覆盖真实用户路径与不同分支 |
-| verify-demo.mjs | 生产构建下独立演示账户、免费与已付费报告、浏览器流程 | 防止开发模式通过但生产模式无法完成支付 |
+| verify-demo.mjs | 生产构建下一键体验和邮箱登录（模拟 SMTP）、独立会话、免费与已付费报告、浏览器流程 | 防止开发模式通过但生产模式无法完成支付 |
 
 [GitHub Actions](.github/workflows/test.yml) 在 push 与 pull request 上使用 PostgreSQL 16。若本地有单独的测试 DATABASE_URL，可在迁移和构建后执行 node verify-demo.mjs，要求 3988 未被占用。该脚本会创建虚构记录，只用于测试库。
 
-未覆盖真实邮件投递与第三方支付，因为演示环境不连接这些服务。已在公网演示站验证 HTTPS、三种测评目标、登录、支付与刷新，服务器通过了 Certbot 续期演练。尚未进行大流量压测和真实 iOS Safari 测试。远端测试结果见页首徽章。
+自动化测试使用模拟邮件服务，避免依赖外部邮箱及投递速度。公网评审站已手动验证邮件收取、登录、模拟开通和刷新，另以临时账户重放同一订单。项目只模拟支付，不涉及真实扣款。未开展大流量压测和真机 iOS Safari 测试，当前设备覆盖来自 Chromium 视口模拟。远端结果见页首徽章。

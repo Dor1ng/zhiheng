@@ -18,6 +18,8 @@ model Session {
  uid String
  user User @relation(fields:[uid],references:[id])
  expires DateTime
+ @@index([expires])
+ @@index([uid])
 }
 model Assessment {
  id String @id @default(uuid())
@@ -27,6 +29,9 @@ model Assessment {
  version Int @default(0)
  answers Json
  report Report?
+ updated DateTime @updatedAt @default(now())
+ @@index([updated])
+ @@index([uid])
  created DateTime @default(now())
 }
 model Report {
@@ -45,4 +50,17 @@ model Order {
  user User @relation(fields:[uid],references:[id])
  months Int
  paid Boolean @default(false)
+}
+model Challenge {
+ email String @id
+ digest String
+ attempts Int @default(0)
+ expires DateTime
+ @@index([expires])
+}
+model Quota {
+ key String @id
+ used Int
+ expires DateTime
+ @@index([expires])
 }

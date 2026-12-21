@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const browser = await chromium.launch(
@@ -73,19 +74,38 @@ try {
     await p.getByText("解锁完整报告").waitFor();
     assert.equal(await p.locator(".insights").count(), 0);
     await click("登录");
-    if (process.env.PROD_DEMO === "1") await click("确认绑定并进入演示");
+    const dual = process.env.PROD_DEMO === "1",
+      quick = dual && !gain;
+    await p.getByPlaceholder("name@example.com").waitFor();
+    assert.equal(
+      await p.getByRole("button", { name: "一键体验演示" }).count(),
+      dual ? 1 : 0,
+    );
+    if (quick) await click("一键体验演示");
     else {
-      await p
-        .getByPlaceholder("name@example.com")
-        .fill(crypto.randomUUID() + "@example.com");
+      const email = crypto.randomUUID() + "@example.com";
+      await p.getByPlaceholder("name@example.com").fill(email);
       await click("获取验证码");
+      await p.getByPlaceholder("输入验证码").waitFor();
       await p
         .getByPlaceholder("输入验证码")
-        .fill(await p.locator("b").innerText());
+        .fill(
+          readFileSync(process.env.OTP_OUTBOX + "/" + email + ".txt", "utf8"),
+        );
       await p.getByRole("checkbox").check();
       await click("验证并登录");
     }
     await p.getByText("退出登录").waitFor();
+    if (dual) {
+      const jar = await p.context().cookies();
+      assert.ok(jar.some((c) => c.name === "demo_sid" && c.httpOnly));
+      assert.ok(!jar.some((c) => c.name === "sid"));
+      const state = await p.request
+        .get(process.env.TEST_URL + "/api/session")
+        .then((r) => r.json());
+      assert.equal(state.temporary, quick);
+      assert.equal(state.history.length, 1);
+    }
     await click("1 个月 · ¥29.9");
     await p
       .getByText(
@@ -107,9 +127,11 @@ try {
     console.log(
       "PASS",
       maintain ? "desktop maintain" : gain ? "tablet gain" : "mobile reduction",
-      process.env.PROD_DEMO === "1"
-        ? "demo + pay + refresh"
-        : "OTP + pay + refresh",
+      quick
+        ? "quick demo + pay + refresh"
+        : dual
+          ? "demo SMTP mock + pay + refresh"
+          : "OTP + pay + refresh",
     );
     assert.equal(await p.locator(".week li").count(), 7);
     assert.equal(await p.locator(".signals>div").count(), 5);

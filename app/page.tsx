@@ -1,4 +1,5 @@
 "use client";
+import { checkHuman } from "./human";
 import { requestFor, type Operation } from "./endpoints";
 import { useState, useEffect, useRef } from "react";
 import { Account, Insights } from "./panels";
@@ -14,6 +15,7 @@ import {
 export default function Home() {
   const [modal, show] = useState(""),
     [email, mail] = useState(""),
+    [recover, setRecover] = useState(false),
     [code, otp] = useState(""),
     [entry, enter] = useState(""),
     [claim, bind] = useState(false);
@@ -81,6 +83,8 @@ export default function Home() {
     wait(true);
     warn("");
     try {
+      if (s.sitekey && ["demo", "start", "code"].includes(op))
+        x = { ...x, token: await checkHuman(s.sitekey, op) };
       const { path, options } = requestFor(op, {
         ...(["start", "submit", "save"].includes(op)
           ? { id: d?.id, version: d?.version }
@@ -104,12 +108,14 @@ export default function Home() {
       }
       if (!res.ok) throw Error(data.error);
       if (op === "code") {
-        otp(data.code);
+        otp("sent");
+        enter("");
         return;
       }
       if (op === "login" || op === "demo" || op === "logout") {
         show("");
         otp("");
+        setRecover(false);
         enter("");
         mail("");
         bind(false);
@@ -197,7 +203,7 @@ export default function Home() {
             <button
               onClick={() =>
                 confirm(
-                  s.demo
+                  s.temporary
                     ? "退出后不能找回此演示账户，确定退出？"
                     : "确定退出登录？",
                 ) && send("logout")
@@ -269,21 +275,13 @@ export default function Home() {
             {modal === "login" || modal === "choose" ? (
               <>
                 <h2>登录知衡</h2>
-                {s.demo ? (
+                {s.emailLogin && (
                   <>
                     <p>
-                      创建独立的临时演示账户，绑定当前游客记录。退出后不能重新登录。请只用虚构数据。
+                      {s.demo
+                        ? "演示账户与正式站独立。首次验证自动注册，再次登录可恢复演示报告。"
+                        : "首次验证自动注册。已有账户请使用原邮箱登录，恢复历史报告与会员。"}
                     </p>
-                    <button
-                      className="cta"
-                      onClick={() => send("demo", { claim: true })}
-                    >
-                      确认绑定并进入演示
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <p>本地模拟验证 · 请使用虚构邮箱</p>
                     <input
                       type="email"
                       placeholder="name@example.com"
@@ -298,10 +296,11 @@ export default function Home() {
                     </button>
                     {code && (
                       <>
-                        <p>
-                          本地验证码 <b>{code}</b> · 5 分钟有效
-                        </p>
+                        <p>验证码已发送，5 分钟内有效，最多尝试 5 次。</p>
                         <input
+                          autoComplete="one-time-code"
+                          inputMode="numeric"
+                          maxLength={6}
                           placeholder="输入验证码"
                           value={entry}
                           onChange={(e) => enter(e.target.value)}
@@ -316,6 +315,14 @@ export default function Home() {
                             将本次游客记录绑定至账户
                           </label>
                         </p>
+                        <button
+                          type="button"
+                          aria-pressed={recover}
+                          onClick={() => setRecover(!recover)}
+                        >
+                          {recover ? "返回普通登录" : "找回账户并退出其他设备"}
+                        </button>
+                        {recover && <p>验证原邮箱后，其他设备将全部退出。</p>}
                         {modal === "choose" ? (
                           ["guest", "account"].map((k) => (
                             <button
@@ -326,6 +333,7 @@ export default function Home() {
                                   code: entry,
                                   claim,
                                   keep: k,
+                                  recover,
                                 })
                               }
                             >
@@ -336,14 +344,33 @@ export default function Home() {
                           <button
                             className="cta"
                             onClick={() =>
-                              send("login", { email, code: entry, claim })
+                              send("login", {
+                                email,
+                                code: entry,
+                                claim,
+                                recover,
+                              })
                             }
                           >
-                            验证并登录
+                            {recover ? "验证并找回账户" : "验证并登录"}
                           </button>
                         )}
                       </>
                     )}
+                  </>
+                )}
+                {s.demo && modal === "login" && (
+                  <>
+                    {s.emailLogin && <div className="demoDivider">或</div>}
+                    <button
+                      className={s.emailLogin ? "demoQuick" : "cta"}
+                      onClick={() => send("demo", { claim: true })}
+                    >
+                      一键体验演示
+                    </button>
+                    <p>
+                      点击即同意将本次游客记录绑定至临时账户。无需邮箱，退出后无法找回。
+                    </p>
                   </>
                 )}
               </>
@@ -371,7 +398,7 @@ export default function Home() {
         ) : account ? (
           <Account
             history={s.history}
-            email={s.email}
+            email={s.temporary ? "临时体验账户" : s.email}
             member={s.member}
             until={s.until}
             hasDraft={!!s.draft}
@@ -482,13 +509,18 @@ export default function Home() {
             {!h.basic && (
               <>
                 <h2>{s.member ? "续费" : "解锁完整报告"}</h2>
-                <p>账户内所有适用报告同步解锁 · 模拟支付不会扣款</p>
+                <p>
+                  {s.simulation
+                    ? "账户内所有适用报告同步解锁 · 模拟支付不会扣款"
+                    : "暂未开放购买。已有会员请使用原邮箱登录。"}
+                </p>
                 {s.until && <p>会员到期日 {s.until.slice(0, 10)}</p>}
-                {[1, 3, 12].map((m) => (
-                  <button key={m} onClick={() => pay(m)}>
-                    {m} 个月 · ¥{m === 1 ? 29.9 : m === 3 ? 69.9 : 199}
-                  </button>
-                ))}
+                {s.simulation &&
+                  [1, 3, 12].map((m) => (
+                    <button key={m} onClick={() => pay(m)}>
+                      {m} 个月 · ¥{m === 1 ? 29.9 : m === 3 ? 69.9 : 199}
+                    </button>
+                  ))}
               </>
             )}
             <hr />

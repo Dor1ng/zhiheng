@@ -2,23 +2,25 @@
 
 Next.js App Router 的 Route Handlers 使用 Node.js 与 TypeScript。前端请求构造见 [endpoints.ts](app/endpoints.ts)，业务校验、权限投影和事务见 [server.ts](app/server.ts)。接口同源，POST/PATCH 只接受 application/json 对象。成功返回 200。客户端不传用户编号或会员状态。
 
+评审基址为 `https://43.136.89.131:8443`。使用 `Cookie: demo_sid=<sessionId>`，报告 ID 与订单 ID 须属于同一会话对应的账户。参见 [公网重放示例](README.md#公网支付重放)。正式站禁止模拟下单与支付。
+
 ## 会话与结果
 
-首次 GET /api/session 生成游客会话。浏览器自动携带 HttpOnly、SameSite=Lax Cookie。开发环境名为 sid，演示环境为 demo_sid。服务端有效期 7 天。登录后换发，退出后旧会话失效。HTTPS 演示应启用 Secure，只有本机开发和显式回环演示使用 HTTP。响应禁止缓存。
+GET /api/session 只读。匿名用户首次成功开始测评才建立游客会话。浏览器自动携带 HttpOnly、SameSite=Lax Cookie。开发环境名为 sid，演示环境为 demo_sid。服务端有效期 7 天。登录后换发，退出后旧会话失效。HTTPS 演示应启用 Secure，只有本机开发和显式回环演示使用 HTTP。响应禁止缓存。
 
 | 方法与路径 | 参数 | 返回 |
 | --- | --- | --- |
 | GET /api/session | 无 | 当前状态 |
-| POST /api/auth/code | email | 本地验证码 code，5 分钟内有效，仅本地开发 |
-| POST /api/auth/login | email、code、claim，可选 keep | 本地登录。claim 为 true 才绑定游客记录。两份草稿发生冲突返回 400，指定 keep 为 guest 或 account 后重试 |
+| POST /api/auth/code | email | 仅返回 `{"sent":true}`。验证码 5 分钟内有效，最多试错 5 次，成功即失效 |
+| POST /api/auth/login | email、code、claim，可选 keep、recover | 首次验证注册，后续登录同一账户。recover 为 true 时只找回已有账户并撤销旧会话。claim 为 true 才绑定游客记录。两份草稿发生冲突返回 400，指定 keep 为 guest 或 account 后重试 |
 | POST /api/auth/demo | claim 必须为 true | 仅演示模式。把本次游客转成独立临时账户，退出后不可找回 |
-| POST /api/auth/logout | {} | 新游客状态 |
+| POST /api/auth/logout | {} | 无会话的匿名状态 |
 | GET /api/subscriptions/me | 无 | member、until |
 | GET /api/reports | 无 | history 数组 |
 | GET /api/reports/{id} | 已完成测评 ID | 当前会话所属单份报告 |
 | DELETE /api/reports/{id} | 无请求体 | 删除该报告与答案后返回当前状态 |
 
-当前状态包含 demo、email、member、可选到期时间 until、draft 和 history。draft 为 null 或含 id、version、answers、weeks 的对象。会员状态由数据库的订阅到期时间与服务器当前时间比较得出。免费报告只投影基础字段，提示 locked 和 message。自选周期可看自己填写的期望日，自动预测日期、曲线、能量和行动方案不在免费响应中。仅适用基础提示的报告没有付费内容。
+启用人机验证后，创建测评、请求验证码及演示登录还必须提交对应操作的 token。emailLogin 表示是否提供邮箱登录，temporary 为 true 表示退出后不能找回的体验账户。双登录演示站的邮箱登录与一键体验都使用 demo_sid，订单和会话只在评审库内有效。当前状态包含 simulation、可选 sitekey、demo、email、member、可选到期时间 until、draft 和 history。draft 为 null 或含 id、version、answers、weeks 的对象。会员状态由数据库的订阅到期时间与服务器当前时间比较得出。免费报告只投影基础字段，提示 locked 和 message。自选周期可看自己填写的期望日，自动预测日期、曲线、能量和行动方案不在免费响应中。仅适用基础提示的报告没有付费内容。
 
 ## 测评与订单
 
@@ -54,4 +56,4 @@ Next.js App Router 的 Route Handlers 使用 Node.js 与 TypeScript。前端请�
 
 ## 错误与重试
 
-业务错误形如 `{"error":"数据已更新，请刷新后核对"}`。400 表示字段、范围、顺序或必要确认错误。401 表示会话无效或需要登录。403 表示跨站请求或模式未启用。404 表示报告或订单不存在或不属于当前用户。409 表示草稿版本冲突、重复提交或事务竞争。415 表示媒体类型错误。503 表示邮箱服务未配置。遇到 409 先 GET /api/session 核对最新答案和版本。支付响应中断时重放同一 orderId，避免重新建单导致重复续费。
+业务错误形如 `{"error":"数据已更新，请刷新后核对"}`。400 表示字段、范围、顺序或必要确认错误。401 表示会话无效或需要登录。403 表示跨站请求或模式未启用。404 表示报告或订单不存在或不属于当前用户。409 表示草稿版本冲突、重复提交或事务竞争。415 表示媒体类型错误。429 表示达到配额。502 表示邮件投递请求失败。503 表示邮箱或人机验证服务未就绪。遇到 409 先 GET /api/session 核对最新答案和版本。支付响应中断时重放同一 orderId，避免重新建单导致重复续费。

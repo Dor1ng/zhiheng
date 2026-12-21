@@ -9,3 +9,7 @@
 !app/**
 !tsconfig.json
 !health.ts
+!deploy/
+deploy/*
+!deploy/cleanup.mjs
+!next.config.mjs

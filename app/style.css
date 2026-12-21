@@ -895,3 +895,23 @@ a {
     font-size: 13px;
   }
 }
+.demoDivider {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 20px auto 12px;
+  color: #51666c;
+}
+.demoDivider::before, .demoDivider::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: #d2dfe1;
+}
+.box .demoQuick {
+  width: 100%;
+  color: #14685e;
+  background: #e7f7f4;
+  border: 1px solid #86c6bb;
+}
+.box .demoQuick:hover { background: #d5f1ec; }

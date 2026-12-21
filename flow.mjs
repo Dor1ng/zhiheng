@@ -1,3 +1,20 @@
+import { cleanup } from "./deploy/cleanup.mjs";
+import { authenticate, human, limit } from "./app/auth.ts";
+import nodemailer from "nodemailer";
+if (
+  ![
+    "postgresql://postgres:localdev@127.0.0.1:55437/postgres",
+    "postgresql://postgres:localtest@localhost:5432/postgres",
+  ].includes(process.env.DATABASE_URL)
+)
+  throw Error("仅允许使用隔离的测试数据库");
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+process.env.OTP_OUTBOX = resolve(".test-site/outbox");
+async function receive(email) {
+  assert.deepEqual(await call("code", { email }), { sent: true });
+  return readFileSync(resolve(process.env.OTP_OUTBOX, email + ".txt"), "utf8");
+}
 import { cpSync, mkdirSync } from "node:fs";
 mkdirSync(".test-site", { recursive: true });
 for (const file of [
@@ -54,7 +71,78 @@ try {
       break;
   }
   await call("subscription", {}, 401);
+  await db.quota.deleteMany();
+  const scope = crypto.randomUUID();
+  const hits = await Promise.allSettled(
+    Array.from({ length: 8 }, () => limit(db, scope, "test", 3)),
+  );
+  assert.equal(hits.filter((h) => h.status === "fulfilled").length, 3);
+  assert.ok(
+    hits
+      .filter((h) => h.status === "rejected")
+      .every((h) => h.reason.status === 429),
+  );
+  Object.assign(process.env, {
+    TURNSTILE_SECRET: "test",
+    TURNSTILE_SITE_KEY: "test",
+    TURNSTILE_HOSTNAME: "example.org",
+    SMTP_HOST: "example.org",
+    SMTP_FROM: "verify@example.org",
+    SMTP_USER: "test",
+    SMTP_PASS: "test",
+    SMTP_PORT: "465",
+    OTP_SECRET: crypto.randomUUID(),
+  });
+  await assert.rejects(human("start", null), { status: 403 });
+  const original = nodemailer.createTransport;
+  const target = crypto.randomUUID() + "@example.org";
+  try {
+    let sent;
+    nodemailer.createTransport = (options) => ({
+      sendMail: async (mail) => {
+        assert.ok(options.secure);
+        sent = mail;
+      },
+    });
+    await authenticate(db, "test", false, target, true);
+    assert.equal(sent.to, target);
+    const proof = await authenticate(
+      db,
+      "test",
+      false,
+      target,
+      false,
+      sent.text.match(/\d{6}/)[0],
+    );
+    assert.equal(
+      (await db.challenge.findUniqueOrThrow({ where: { email: target } }))
+        .digest,
+      proof.digest,
+    );
+    nodemailer.createTransport = () => ({
+      sendMail: async () => {
+        throw Error("mock failure");
+      },
+    });
+    const bad = crypto.randomUUID() + "@example.org";
+    await assert.rejects(authenticate(db, "test", false, bad, true), {
+      status: 502,
+    });
+    assert.equal(await db.challenge.count({ where: { email: bad } }), 0);
+  } finally {
+    nodemailer.createTransport = original;
+  }
+  const before = [await db.user.count(), await db.session.count()];
   await call("state");
+  await call("state");
+  assert.equal(cookie, "");
+  assert.deepEqual([await db.user.count(), await db.session.count()], before);
+  const lockedEmail = crypto.randomUUID() + "@example.org";
+  const valid = await receive(lockedEmail);
+  await call("code", { email: lockedEmail }, 429);
+  for (let i = 0; i < 5; i++)
+    await call("login", { email: lockedEmail, code: "000000" }, 400);
+  await call("login", { email: lockedEmail, code: valid }, 400);
   await call("demo", { claim: true }, 403);
   await call("order", { months: 1 }, 401);
   await call("start", { confirm: "false" }, 400);
@@ -144,7 +232,7 @@ try {
   assert.equal((await call("reports")).history.length, 1);
   locked(await call("report", { id }));
   const email = crypto.randomUUID() + "@example.org";
-  const { code } = await call("code", { email });
+  const code = await receive(email);
   await call("login", { email, code: "invalid", claim: true }, 400);
   const guestCookie = cookie;
   await call("login", { email, code, claim: true });
@@ -162,7 +250,7 @@ try {
   const other = crypto.randomUUID() + "@example.org";
   await call("login", {
     email: other,
-    code: (await call("code", { email: other })).code,
+    code: await receive(other),
   });
   await call("pay", { orderId }, 404);
   await call("report", { id }, 404);
@@ -188,11 +276,43 @@ try {
   await call("pay", { orderId: (await call("order", { months: 1 })).orderId });
   assert.equal((await call("logout")).history.length, 0);
   const reportId = data.history[0].id;
-  await call("deleteReport", { reportId }, 404);
-  const again = await call("code", { email });
+  await call("deleteReport", { reportId }, 401);
+  await db.quota.deleteMany({ where: { key: { startsWith: "cooldown:" } } });
+  const old = await db.session.create({
+    data: { uid: user.id, expires: new Date(Date.now() + 60000) },
+  });
+  const again = await receive(email);
   assert.equal(
-    (await call("login", { email, code: again.code })).history.length,
+    (await call("login", { email, code: again, recover: true })).history.length,
     1,
+  );
+  assert.equal(await db.session.findUnique({ where: { id: old.id } }), null);
+  await call("login", { email, code: again }, 400);
+  const orphan = await db.user.create({
+    data: {
+      email: crypto.randomUUID() + "@demo.invalid",
+      sessions: { create: { expires: new Date(0) } },
+      records: { create: { answers: [], report: { create: { result: {} } } } },
+      orders: { create: { paid: true, months: 1 } },
+      subscription: { create: { until: new Date() } },
+    },
+  });
+  await db.assessment.upsert({
+    where: { draft: user.id },
+    create: { uid: user.id, draft: user.id, answers: [], updated: new Date(0) },
+    update: { updated: new Date(0) },
+  });
+  assert.ok((await cleanup(db)).temporaryBatch > 0);
+  assert.ok(await db.user.findUnique({ where: { id: orphan.id } }));
+  await cleanup(db, true);
+  assert.equal(await db.user.findUnique({ where: { id: orphan.id } }), null);
+  assert.equal(
+    await db.assessment.findUnique({ where: { draft: user.id } }),
+    null,
+  );
+  assert.equal((await call("state")).history.length, 1);
+  console.log(
+    "PASS quotas, SMTP mock, recovery, cleanup preview and retention",
   );
   assert.equal((await call("deleteReport", { reportId })).history.length, 0);
   assert.equal((await call("state")).member, true);
