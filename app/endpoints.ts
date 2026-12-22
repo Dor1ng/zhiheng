@@ -8,6 +8,7 @@ export const endpoints = {
   logout: ["POST", "api/auth/logout"],
   demo: ["POST", "api/auth/demo"],
   order: ["POST", "api/orders"],
+  orderStatus: ["GET", "api/orders/[id]"],
   pay: ["POST", "pay"],
   subscription: ["GET", "api/subscriptions/me"],
   report: ["GET", "api/reports/[id]"],

@@ -1,5 +1,7 @@
 import { human, authenticate, limit, invalid } from "./auth";
 import type { Operation } from "./endpoints";
+import type { Answers } from "../health";
+import type { OrderStatus, ReportSnapshot } from "./contracts";
 const shared = globalThis as typeof globalThis & { zhDb?: PrismaClient };
 import { PrismaClient } from "@prisma/client";
 import { cookies } from "next/headers";
@@ -26,6 +28,7 @@ const allowed: Record<Operation, string[]> = {
   login: ["email", "code", "claim", "keep", "recover"],
   demo: ["claim", "token"],
   order: ["months"],
+  orderStatus: [],
   pay: ["orderId"],
   start: ["token", "id", "version", "confirm", "reuse"],
   save: ["index", "version", "value", "weeks"],
@@ -250,6 +253,23 @@ export async function handle(req: Request, op: Operation, id?: string) {
         });
         let until = user.subscription?.until;
         let orderId;
+        if (op === "orderStatus") {
+          if (!user.email) fail("请登录", 401);
+          if (!local && !demo) fail("暂未开放支付", 403);
+          if (!id) fail("订单编号错误");
+          const order = await tx.order.findFirst({ where: { id, uid } });
+          if (!order) fail("订单不存在", 404);
+          return {
+            sid: s.id,
+            data: {
+              orderId: order.id,
+              months: order.months,
+              status: order.paid ? "PAID" : "PENDING",
+              createdAt: order.createdAt?.toISOString() ?? null,
+              paidAt: order.paidAt?.toISOString() ?? null,
+            } satisfies OrderStatus,
+          };
+        }
         if (x.op === "order" || x.op === "pay") {
           if (!user.email) fail("请登录", 401);
           if (!local && !demo) fail("暂未开放支付", 403);
@@ -268,7 +288,7 @@ export async function handle(req: Request, op: Operation, id?: string) {
             if (!o) fail("订单不存在", 404);
             const updated = await tx.order.updateMany({
               where: { id: o.id, paid: false },
-              data: { paid: true },
+              data: { paid: true, paidAt: new Date() },
             });
             if (updated.count) {
               until = new Date(Math.max(Date.now(), until?.getTime() || 0));
@@ -293,7 +313,7 @@ export async function handle(req: Request, op: Operation, id?: string) {
           await tx.report.delete({ where: { id: x.reportId } });
           await tx.assessment.delete({ where: { id: x.reportId } });
         }
-        const encode = (values: any[], weeks = 0) => ({
+        const encode = (values: Answers, weeks = 0) => ({
           schema: 4,
           values,
           weeks,
@@ -376,7 +396,7 @@ export async function handle(req: Request, op: Operation, id?: string) {
             orderBy: { created: "desc" },
           })
         ).map((r) => {
-          const data = r.report!.result as any;
+          const data = r.report!.result as unknown as ReportSnapshot;
           const answers = readQuiz(r.answers);
           return {
             profile: { age: answers[1], sex: answers[2], height: answers[3] },

@@ -71,6 +71,48 @@ try {
       break;
   }
   await call("subscription", {}, 401);
+  // Replay the additive migration against disposable pre-0003 rows.
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`CREATE TEMP TABLE "Order" (id TEXT PRIMARY KEY, uid TEXT NOT NULL, months INT NOT NULL, paid BOOLEAN NOT NULL) ON COMMIT DROP`;
+    await tx.$executeRaw`CREATE TEMP TABLE "Assessment" (version INT NOT NULL) ON COMMIT DROP`;
+    await tx.$executeRaw`CREATE TEMP TABLE "Challenge" (attempts INT NOT NULL) ON COMMIT DROP`;
+    await tx.$executeRaw`INSERT INTO "Order" VALUES ('a','user',1,true), ('b','user',3,false)`;
+    const migration = readFileSync(
+      "prisma/migrations/0003_order_audit/migration.sql",
+      "utf8",
+    );
+    for (const sql of migration.split(";").map((s) => s.trim())) {
+      if (sql && sql !== "BEGIN" && sql !== "COMMIT")
+        await tx.$executeRawUnsafe(sql);
+    }
+    const rows =
+      await tx.$queryRaw`SELECT id, paid, "createdAt", "paidAt" FROM "Order" ORDER BY id`;
+    assert.deepEqual(rows, [
+      { id: "a", paid: true, createdAt: null, paidAt: null },
+      { id: "b", paid: false, createdAt: null, paidAt: null },
+    ]);
+  });
+  for (const [sql, constraint] of [
+    [
+      `INSERT INTO "Order" (id,uid,months) VALUES ('invalid','invalid',2)`,
+      "Order_months_check",
+    ],
+    [
+      `INSERT INTO "Order" (id,uid,months,"paidAt") VALUES ('invalid','invalid',1,now())`,
+      "Order_paidAt_check",
+    ],
+    [
+      `INSERT INTO "Assessment" (id,uid,version,answers) VALUES ('invalid','invalid',-1,'[]')`,
+      "Assessment_version_check",
+    ],
+    [
+      `INSERT INTO "Challenge" VALUES ('invalid','test',-1,now())`,
+      "Challenge_attempts_check",
+    ],
+  ]) {
+    await assert.rejects(db.$executeRawUnsafe(sql), new RegExp(constraint));
+  }
+  console.log("PASS legacy order migration and SQL constraints");
   await db.quota.deleteMany();
   const scope = crypto.randomUUID();
   const hits = await Promise.allSettled(
@@ -248,6 +290,11 @@ try {
   locked(await call("report", { id }));
   await call("order", { months: 0 }, 400);
   const { orderId } = await call("order", { months: 3 });
+  const pending = await call("orderStatus", { id: orderId });
+  assert.equal(pending.status, "PENDING");
+  assert.equal(pending.paidAt, null);
+  assert.ok(Date.parse(pending.createdAt));
+  assert.equal(pending.months, 3);
   await call("pay", { orderId: {} }, 400);
   cookie = "";
   await call("state");
@@ -257,6 +304,7 @@ try {
     code: await receive(other),
   });
   await call("pay", { orderId }, 404);
+  await call("orderStatus", { id: orderId }, 404);
   await call("report", { id }, 404);
   await call("deleteReport", { reportId: id }, 404);
   cookie = ownerCookie;
@@ -280,6 +328,9 @@ try {
     return results;
   }
   const callbacks = await racePayments([{ orderId }, { orderId }]);
+  const paid = await call("orderStatus", { id: orderId });
+  assert.equal(paid.status, "PAID");
+  assert.ok(Date.parse(paid.paidAt));
   [data] = callbacks;
   assert.equal(callbacks[1].until, data.until);
   assert.ok((await call("report", { id })).full.curve.length > 0);
@@ -287,6 +338,7 @@ try {
   assert.equal(data.history[0].full.days, 112);
   assert.equal(data.history[0].full.timing.short, true);
   assert.equal((await call("pay", { orderId })).until, data.until);
+  assert.deepEqual(await call("orderStatus", { id: orderId }), paid);
   const renewal = await call("order", { months: 1 });
   assert.ok(
     (await call("pay", { orderId: renewal.orderId })).until > data.until,

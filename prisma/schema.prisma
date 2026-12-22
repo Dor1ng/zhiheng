@@ -50,6 +50,9 @@ model Order {
  user User @relation(fields:[uid],references:[id])
  months Int
  paid Boolean @default(false)
+ createdAt DateTime? @default(now())
+ paidAt DateTime?
+ @@index([uid, createdAt])
 }
 model Challenge {
  email String @id

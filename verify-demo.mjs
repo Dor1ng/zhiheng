@@ -99,6 +99,7 @@ try {
     await check("logout", {}, 403, { "sec-fetch-site": "cross-site" });
     assert.equal((await check("state", {}, 200)).email, email);
     await check("order", { months: 1 }, 403);
+    await check("orderStatus", { id: "test" }, 403);
     await check("pay", { orderId: "test" }, 403);
     await check("logout", {}, 200);
     await check("subscription", {}, 401);

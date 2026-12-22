@@ -110,7 +110,54 @@ try {
       assert.equal(state.temporary, quick);
       assert.equal(state.history.length, 1);
     }
+    const created = [],
+      callbacks = [];
+    let committedUntil;
+    if (!maintain) {
+      p.on("request", (req) => {
+        if (req.method() !== "POST") return;
+        const path = new URL(req.url()).pathname;
+        if (path === "/api/orders") created.push(path);
+        if (path === "/pay") callbacks.push(req.postDataJSON().orderId);
+      });
+      await p.route(
+        "**/pay",
+        async (route) => {
+          if (!gain) {
+            const result = await route.fetch();
+            assert.equal(result.status(), 200);
+            committedUntil = (await result.json()).until;
+            assert.ok(committedUntil);
+          }
+          await route.abort("failed");
+        },
+        { times: 1 },
+      );
+    }
     await click("1 个月 · ¥29.9");
+    if (!maintain) {
+      await p.getByText("支付结果未确认，请核对原订单。").waitFor();
+      await p.reload();
+      await click("核对原订单");
+      await p.getByRole("button", { name: "1 个月 · ¥29.9" }).waitFor();
+      assert.equal(created.length, 1);
+      assert.equal(callbacks.length, gain ? 2 : 1);
+      assert.equal(new Set(callbacks).size, 1);
+      const status = await p.request
+        .get(new URL("/api/orders/" + callbacks[0], p.url()).href)
+        .then((r) => r.json());
+      assert.equal(status.status, "PAID");
+      if (!gain) {
+        const state = await p.request
+          .get(new URL("/api/session", p.url()).href)
+          .then((r) => r.json());
+        assert.equal(state.until, committedUntil);
+      }
+      console.log(
+        "PASS original order recovered after",
+        gain ? "lost request" : "lost response",
+      );
+    }
     await p
       .getByText(
         maintain ? /每日消耗构成/ : gain ? /预计 140 天/ : /预计 112 天/,

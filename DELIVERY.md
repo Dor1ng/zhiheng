@@ -55,6 +55,8 @@ erDiagram
       string uid FK
       int months
       boolean paid
+      datetime createdAt
+      datetime paidAt
     }
     Challenge {
       string email PK
@@ -76,6 +78,8 @@ erDiagram
 Challenge 在注册前就会创建，按邮箱记录验证码摘要和尝试次数。Quota 以限流范围和标识摘要计数。两者独立过期，无需关联已注册用户。详见[账户迁移](prisma/migrations/0002_accounts/migration.sql)。
 
 [Prisma 模型](prisma/schema.prisma) 与 [初始化迁移](prisma/migrations/0001_init/migration.sql) 可直接核对外键与唯一约束。
+
+订单状态由 paid 映射为 PENDING 或 PAID。旧订单不会补填无法核实的时间。详见[订单审计迁移](prisma/migrations/0003_order_audit/migration.sql)。
 
 ## 自动化验收
 

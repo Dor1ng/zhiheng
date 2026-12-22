@@ -30,7 +30,8 @@ GET /api/session 只读。匿名用户首次成功开始测评才建立游客会
 | PATCH /api/assessments/{id}/answers | `{"version":0,"index":0,"value":0}` | 一次保存一道答案，更新 version。允许回改，不允许跳过空题 |
 | POST /api/assessments/{id}/submit | `{"version":16}` | 使用最后一次保存返回的版本，重新校验答案并原子写入报告，完成后 draft 为 null |
 | POST /api/orders | `{"months":3}` | 已登录账户可选 1、3、12，返回状态和 orderId |
-| POST /pay | `{"orderId":"替换为本次订单编号"}` | 校验订单归属，事务内标记已支付并叠加自然月，重复回调不叠加。返回状态 |
+| GET /api/orders/{id} | 当前账户的模拟订单 ID | 返回 orderId、months、status（PENDING 或 PAID）、createdAt、paidAt。时间为 ISO 8601 UTC，未知或尚未支付的时间为 null。其他账户的订单返回 404，正式模式禁止查询模拟订单 |
+| POST /pay | `{"orderId":"替换为本次订单编号"}` | 校验订单归属，事务内标记已支付、记录首次支付时间并叠加自然月。重复回调不修改支付时间或重复续费。返回当前状态 |
 
 题号及选项从 0 开始。0 题为减重、增重、维持。1 为 18～65 周岁整数，2 为性别，3 为 100～250 cm，4 和 5 为 25～350 kg，身高体重最多一位小数。目标还会校验方向与 BMI。维持跳过 5。体重目标题（维持时为 4）可传 weeks，0 表示自动，1～104 为自定整数周。其余题及选项以 [health.ts](health.ts) 为准。序号需传数值而非字符串。
 

@@ -1,6 +1,12 @@
 "use client";
 import { checkHuman } from "./human";
 import { requestFor, type Operation } from "./endpoints";
+import type {
+  ApiError,
+  OrderStatus,
+  PaymentResponse,
+  SessionState,
+} from "./contracts";
 import { useState, useEffect, useRef } from "react";
 import { Account, Insights } from "./panels";
 import {
@@ -12,6 +18,7 @@ import {
   valid,
   targetRange,
 } from "../health";
+const pendingKey = "zhiheng.pendingOrder";
 export default function Home() {
   const [modal, show] = useState(""),
     [email, mail] = useState(""),
@@ -19,7 +26,11 @@ export default function Home() {
     [code, otp] = useState(""),
     [entry, enter] = useState(""),
     [claim, bind] = useState(false);
-  const [s, set] = useState<any>({ history: [] }),
+  const [pending, remember] = useState<string | null>(null);
+  const paying = useRef(false);
+  const [s, set] = useState<
+      Partial<SessionState> & Pick<SessionState, "history">
+    >({ history: [] }),
     [i, step] = useState(0),
     [v, pick] = useState<number | null>(null),
     [ok, agree] = useState(false),
@@ -79,7 +90,10 @@ export default function Home() {
     pick(answers[n] ?? null);
     warn("");
   }
-  async function send(op: Operation, x: any = {}) {
+  async function send(
+    op: Operation,
+    x: Record<string, unknown> = {},
+  ): Promise<PaymentResponse | undefined> {
     wait(true);
     warn("");
     try {
@@ -92,7 +106,8 @@ export default function Home() {
         ...x,
       });
       const res = await fetch(path, options);
-      const data = await res.json();
+      const response: PaymentResponse | ApiError | { sent: boolean } =
+        await res.json();
       if (res.status === 409 && op === "save") {
         const saved = await fetch("/api/session").then((r) => r.json());
         if (saved.draft?.id === x.id) {
@@ -106,13 +121,16 @@ export default function Home() {
           return;
         }
       }
-      if (!res.ok) throw Error(data.error);
-      if (op === "code") {
+      if ("error" in response) throw Error(response.error);
+      if (!res.ok) throw Error("请求失败");
+      if ("sent" in response) {
         otp("sent");
         enter("");
         return;
       }
+      const data = response;
       if (op === "login" || op === "demo" || op === "logout") {
+        clearOrder();
         show("");
         otp("");
         setRecover(false);
@@ -143,9 +161,10 @@ export default function Home() {
         data.draft?.weeks || 0,
       );
       return data;
-    } catch (e: any) {
-      if (e.message === "两份草稿") show("choose");
-      warn(e.message);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "请求失败，请重试";
+      if (message === "两份草稿") show("choose");
+      warn(message);
     } finally {
       wait(false);
     }
@@ -154,7 +173,15 @@ export default function Home() {
   useEffect(() => {
     if (boot.current) return;
     boot.current = true;
-    send("state");
+    send("state").then((state) => {
+      if (state?.email && state.simulation) {
+        try {
+          remember(sessionStorage.getItem(pendingKey));
+        } catch {
+          /* Storage disabled. */
+        }
+      }
+    });
   }, []);
   async function start() {
     if (v == null) return;
@@ -169,14 +196,68 @@ export default function Home() {
         version: draft.version,
       });
   }
-  async function pay(months: number) {
+  function clearOrder() {
+    remember(null);
+    try {
+      sessionStorage.removeItem(pendingKey);
+    } catch {
+      /* Storage disabled. */
+    }
+  }
+  async function pay(months?: number) {
+    if (paying.current) return;
     if (!s.email) {
       show("login");
       return;
     }
-    if (!confirm("确认模拟开通 " + months + " 个月？不会真实扣款。")) return;
-    const o = await send("order", { months });
-    if (o) await send("pay", { orderId: o.orderId });
+    paying.current = true;
+    wait(true);
+    try {
+      let orderId = pending;
+      if (orderId) {
+        const { path, options } = requestFor("orderStatus", { id: orderId });
+        const res = await fetch(path, options);
+        const order: OrderStatus | ApiError = await res.json();
+        if (res.status === 404) clearOrder();
+        if ("error" in order) throw Error(order.error);
+        if (!res.ok || order.orderId !== orderId) throw Error("订单核对失败");
+        if (order.status === "PAID") {
+          if (await send("state")) {
+            clearOrder();
+            warn("原订单已支付，会员状态已同步。");
+          }
+          return;
+        }
+        if (
+          order.status !== "PENDING" ||
+          !confirm("继续原订单的 " + order.months + " 个月模拟支付？")
+        )
+          return;
+      } else {
+        if (
+          !months ||
+          !confirm("确认模拟开通 " + months + " 个月？不会真实扣款。")
+        )
+          return;
+        const o = await send("order", { months });
+        if (!o?.orderId) return;
+        orderId = o.orderId;
+        // Never start the callback unless its ID survives a reload.
+        sessionStorage.setItem(pendingKey, orderId);
+        remember(orderId);
+      }
+      if (await send("pay", { orderId })) clearOrder();
+      else warn("支付结果未确认，请核对原订单。");
+    } catch (e) {
+      warn(
+        pending
+          ? "无法核对原订单，请稍后重试。"
+          : "无法保存订单号，未发起支付。请允许浏览器存储。",
+      );
+    } finally {
+      paying.current = false;
+      wait(false);
+    }
   }
   return (
     <main>
@@ -408,7 +489,7 @@ export default function Home() {
               select(0);
             }}
             open={(id) => {
-              select(s.history.findIndex((x: any) => x.id === id));
+              select(s.history.findIndex((x) => x.id === id));
               setAccount(false);
               setView(true);
             }}
@@ -515,7 +596,11 @@ export default function Home() {
                     : "暂未开放购买。已有会员请使用原邮箱登录。"}
                 </p>
                 {s.until && <p>会员到期日 {s.until.slice(0, 10)}</p>}
+                {s.simulation && pending && (
+                  <button onClick={() => pay()}>核对原订单</button>
+                )}
                 {s.simulation &&
+                  !pending &&
                   [1, 3, 12].map((m) => (
                     <button key={m} onClick={() => pay(m)}>
                       {m} 个月 · ¥{m === 1 ? 29.9 : m === 3 ? 69.9 : 199}
@@ -609,7 +694,7 @@ export default function Home() {
             <small>
               {d
                 ? "已自动保存 · " +
-                  (a.filter((n: any) => n != null).length -
+                  (a.filter((n) => n != null).length -
                     (a[0] === 2 && a[4] != null ? 1 : 0)) +
                   " / " +
                   (a[0] === 2 ? q.length - 1 : q.length)
@@ -619,7 +704,7 @@ export default function Home() {
               <progress
                 aria-label="测评进度"
                 value={
-                  a.filter((n: any) => n != null).length -
+                  a.filter((n) => n != null).length -
                   (a[0] === 2 && a[4] != null ? 1 : 0)
                 }
                 max={a[0] === 2 ? q.length - 1 : q.length}
