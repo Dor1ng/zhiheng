@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
-import { chromium } from "playwright";
+import { chromium, firefox, webkit } from "playwright";
 import assert from "node:assert/strict";
-const browser = await chromium.launch(
-  process.platform === "win32" ? { channel: "chrome" } : {},
+const engine = process.env.TEST_BROWSER || "chromium";
+const browser = await { chromium, firefox, webkit }[engine].launch(
+  engine === "chromium" && process.platform === "win32"
+    ? { channel: "chrome" }
+    : {},
 );
 try {
   for (const goal of [0, 1, 2]) {
@@ -15,7 +18,8 @@ try {
     const click = (name) =>
       p.getByRole("button", { name, exact: true }).click();
     p.on("dialog", (d) => d.accept());
-    p.on("pageerror", (e) => console.log(e.message));
+    const errors = [];
+    p.on("pageerror", (e) => errors.push(e.message));
     await p.goto(process.env.TEST_URL || "http://127.0.0.1:3017", {
       timeout: 90000,
     });
@@ -144,6 +148,7 @@ try {
     await p.getByText("还没有历史报告。").waitFor();
     await click("开始测评");
     await p.locator(".goals").waitFor();
+    assert.deepEqual(errors, []);
     await p.close();
   }
 } finally {

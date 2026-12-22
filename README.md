@@ -135,7 +135,7 @@ erDiagram
 
 ## 测试与边界
 
-运行 **npm.cmd test** 即可执行本地算法、数据库接口和浏览器测试。测试使用独立数据库 .pg-integration（55437）、站点副本 .test-site（3987）和虚构数据。Windows 需要已安装 Chrome。其他系统需先安装 Playwright Chromium。只测规则可运行 npm.cmd run unit。完整本地验收使用 npm.cmd run verify，额外执行生产构建与隔离的生产演示测试（3988）。重新构建前应关闭使用同一 .next 的生产实例。
+运行 **npm.cmd test** 即可执行本地算法、数据库接口和浏览器测试。测试使用独立数据库 .pg-integration（55437）、站点副本 .test-site（3987）和虚构数据。Windows 需要已安装 Chrome。其他系统需先安装 Playwright Chromium。只测规则可运行 npm.cmd run unit。完整本地验收使用 npm.cmd run verify，额外执行生产构建与隔离的正式模式和双登录演示测试（3988）。重新构建前应关闭使用同一 .next 的生产实例。
 
 | 层次 | 验证重点 | 选择原因 |
 | --- | --- | --- |
@@ -147,4 +147,16 @@ erDiagram
 
 [GitHub Actions](.github/workflows/test.yml) 在 push 与 pull request 上使用 PostgreSQL 16。若本地有单独的测试 DATABASE_URL，可在迁移和构建后执行 node verify-demo.mjs，要求 3988 未被占用。该脚本会创建虚构记录，只用于测试库。
 
-自动化测试使用模拟邮件服务，避免依赖外部邮箱及投递速度。公网评审站已手动验证邮件收取、登录、模拟开通和刷新，另以临时账户重放同一订单。项目只模拟支付，不涉及真实扣款。未开展大流量压测和真机 iOS Safari 测试，当前设备覆盖来自 Chromium 视口模拟。远端结果见页首徽章。
+### 尚未覆盖的场景与原因
+
+- **大流量压测**：为避免影响公网评审站的正常使用，本次只在隔离测试库中验证并发写入和支付的一致性。要评估吞吐量和响应时间，还需要在与线上配置相当的独立环境中持续施压。
+- **真机 iOS Safari**：当前自动化环境使用桌面浏览器引擎。本地用 Chromium 模拟不同屏幕尺寸，CI 另用 Firefox 和 WebKit 跑演示流程。移动端软键盘、触控和 Safari 地址栏变化对布局的影响仍需在真机上验证。
+- **真实邮件投递与扣款**：为避免外部邮箱的投递延迟影响回归结果，自动化测试使用模拟邮件服务。公网评审站已手动验证收信、登录、模拟开通和刷新，并用临时账户重放同一订单。项目按题目要求模拟支付，不接入真实扣款。
+
+最新 CI 结果见页首徽章。
+
+### 补充回归
+
+- `node verify-demo.mjs --formal` 使用生产构建、隔离测试库和模拟 SMTP。刻意保留 LOCAL_LOGIN=true，验证正式站仍禁用演示登录和模拟支付，检查会话 Cookie、跨站请求、媒体类型和退出失效。Turnstile 的动作、域名、配置和服务异常由单测模拟。
+- `flow.mjs` 验证两份草稿冲突后保留任一份、同单并发重放、不同订单叠加和闰年月末。并发返回 409 时仅重试原订单，并核对最终到期日。
+- 完成构建和测试库迁移后，可设 TEST_BROWSER 为 firefox 或 webkit，安装对应 Playwright 浏览器并运行 `node verify-demo.mjs --browser-only`。该命令跳过重复创建接口样例，仍会写入浏览器测试数据。

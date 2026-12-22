@@ -26,8 +26,15 @@ jobs:
       - run: npx prisma migrate deploy
       - run: npm run build
       - run: npm run unit
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium firefox webkit
       - run: node flow.mjs
         env:
           BROWSER_TEST: "1"
+      - run: node verify-demo.mjs --formal
       - run: node verify-demo.mjs
+      - run: node verify-demo.mjs --browser-only
+        env:
+          TEST_BROWSER: firefox
+      - run: node verify-demo.mjs --browser-only
+        env:
+          TEST_BROWSER: webkit

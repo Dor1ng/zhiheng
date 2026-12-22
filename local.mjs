@@ -38,7 +38,10 @@ try {
   await run("node_modules/prisma/build/index.js", "migrate", "deploy");
   if (test) {
     await run("flow.mjs");
-    if (process.argv.includes("--production")) await run("verify-demo.mjs");
+    if (process.argv.includes("--production")) {
+      await run("verify-demo.mjs", "--formal");
+      await run("verify-demo.mjs");
+    }
   } else if (demo)
     await run(
       "node_modules/next/dist/bin/next",

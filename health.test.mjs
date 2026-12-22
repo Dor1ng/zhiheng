@@ -122,3 +122,80 @@ test("增重延长周期与维持回顾", () => {
   assert.equal(stable.full.days, 0);
   assert.deepEqual(stable.full.curve, []);
 });
+
+import { targetRange } from "./health.ts";
+import { human } from "./app/auth.ts";
+test("年龄、身高、体重上下限和精度", () => {
+  for (const [i, min, max] of [
+    [1, 18, 65],
+    [3, 100, 250],
+    [4, 25, 350],
+    [5, 25, 350],
+  ]) {
+    for (const v of [min, max, min + (i === 1 ? 1 : 0.1)])
+      assert.equal(valid(i, v), true);
+    for (const v of [
+      min - 0.1,
+      max + 0.1,
+      min + 0.01,
+      NaN,
+      Infinity,
+      -Infinity,
+      String(min),
+    ])
+      assert.equal(valid(i, v), false);
+  }
+});
+test("目标体重按 0.1 kg 取整，BMI 下限包含、上限排除", () => {
+  for (const [goal, current, edge, out] of [
+    [0, 100, 74, 73.9],
+    [1, 70, 95.9, 96],
+    [0, 80, 56.7, 56.6],
+    [1, 50, 73.4, 73.5],
+  ]) {
+    const answers = [
+      goal,
+      25,
+      0,
+      current >= 100 || current === 70 ? 200 : 175,
+      current,
+    ];
+    assert.equal(targetRange(answers, edge).reason, "");
+    assert.ok(targetRange(answers, out).reason);
+    assert.ok(targetRange(answers, current).reason);
+  }
+});
+test("Turnstile 配置、动作、域名与服务错误", async (t) => {
+  const keys = ["TURNSTILE_SECRET", "TURNSTILE_SITE_KEY", "TURNSTILE_HOSTNAME"];
+  const saved = keys.map((k) => process.env[k]);
+  t.after(() =>
+    keys.forEach((k, i) => {
+      if (saved[i] === undefined) delete process.env[k];
+      else process.env[k] = saved[i];
+    }),
+  );
+  Object.assign(process.env, {
+    TURNSTILE_SECRET: "mock",
+    TURNSTILE_SITE_KEY: "test",
+    TURNSTILE_HOSTNAME: "",
+  });
+  await assert.rejects(human("start", "token"), { status: 503 });
+  process.env.TURNSTILE_HOSTNAME = "example.org";
+  const ok = { success: true, action: "start", hostname: "example.org" };
+  let result = ok;
+  const mock = t.mock.method(globalThis, "fetch", async () =>
+    result ? Response.json(result) : new Response(null, { status: 502 }),
+  );
+  await assert.rejects(human("start", "x".repeat(2049)), { status: 403 });
+  assert.equal(mock.mock.callCount(), 0);
+  await human("start", "token");
+  for (result of [
+    { ...ok, success: false },
+    { ...ok, action: "code" },
+    { ...ok, hostname: "other.org" },
+    null,
+  ])
+    await assert.rejects(human("start", "token"), {
+      status: result ? 403 : 503,
+    });
+});

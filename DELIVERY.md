@@ -79,4 +79,4 @@ Challenge 在注册前就会创建，按邮箱记录验证码摘要和尝试次�
 
 ## 自动化验收
 
-Node.js 24 环境中执行 `npm ci` 后运行 `npm test`。完整回归使用 `npm run verify`，涵盖生产构建、PostgreSQL、浏览器双登录和模拟支付。依赖、覆盖范围和未覆盖项见 [README](README.md#测试与边界)。
+Node.js 24 环境中执行 `npm ci` 后运行 `npm test`。完整回归使用 `npm run verify`，涵盖生产构建、正式模式登录与支付禁用、PostgreSQL 并发、草稿合并、浏览器双登录和模拟支付。依赖、覆盖范围和未覆盖项见 [README](README.md#测试与边界)。

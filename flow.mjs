@@ -141,7 +141,11 @@ try {
   const valid = await receive(lockedEmail);
   await call("code", { email: lockedEmail }, 429);
   for (let i = 0; i < 5; i++)
-    await call("login", { email: lockedEmail, code: "000000" }, 400);
+    await call(
+      "login",
+      { email: lockedEmail, code: valid === "000000" ? "111111" : "000000" },
+      400,
+    );
   await call("login", { email: lockedEmail, code: valid }, 400);
   await call("demo", { claim: true }, 403);
   await call("order", { months: 1 }, 401);
@@ -256,7 +260,28 @@ try {
   await call("report", { id }, 404);
   await call("deleteReport", { reportId: id }, 404);
   cookie = ownerCookie;
-  data = await call("pay", { orderId });
+  async function racePayments(orders) {
+    const results = await Promise.all(
+      orders.map(async ({ orderId }) => {
+        const { path, options } = requestFor("pay", { orderId });
+        const res = await fetch(url + path, {
+          ...options,
+          headers: { ...options.headers, cookie },
+        });
+        assert.ok([200, 409].includes(res.status), String(res.status));
+        return res.status === 409 ? null : res.json();
+      }),
+    );
+    assert.ok(results.some(Boolean));
+    for (const [i, result] of results.entries()) {
+      if (!result)
+        results[i] = await call("pay", { orderId: orders[i].orderId });
+    }
+    return results;
+  }
+  const callbacks = await racePayments([{ orderId }, { orderId }]);
+  [data] = callbacks;
+  assert.equal(callbacks[1].until, data.until);
   assert.ok((await call("report", { id })).full.curve.length > 0);
   assert.equal((await call("subscription")).member, true);
   assert.equal(data.history[0].full.days, 112);
@@ -267,6 +292,20 @@ try {
     (await call("pay", { orderId: renewal.orderId })).until > data.until,
   );
   const user = await db.user.findUniqueOrThrow({ where: { email } });
+  const anchor = new Date("2096-01-31T12:00:00Z");
+  await db.subscription.update({
+    where: { uid: user.id },
+    data: { until: anchor },
+  });
+  const jan = await call("order", { months: 1 });
+  await racePayments([jan, jan]);
+  assert.equal((await call("subscription")).until, "2096-02-29T12:00:00.000Z");
+  const orders = [
+    await call("order", { months: 1 }),
+    await call("order", { months: 3 }),
+  ];
+  await racePayments(orders);
+  assert.equal((await call("subscription")).until, "2096-06-29T12:00:00.000Z");
   await db.subscription.update({
     where: { uid: user.id },
     data: { until: new Date(0) },
@@ -317,6 +356,19 @@ try {
   assert.equal((await call("deleteReport", { reportId })).history.length, 0);
   assert.equal((await call("state")).member, true);
   await call("deleteReport", { reportId }, 404);
+  for (const keep of ["account", "guest"]) {
+    const account = (await call("start", { confirm: true })).draft;
+    await call("logout");
+    const guest = (await call("start", { confirm: true })).draft;
+    await db.quota.deleteMany({ where: { key: { startsWith: "cooldown:" } } });
+    const credentials = { email, code: await receive(email), claim: true };
+    await call("login", credentials, 400);
+    assert.equal((await call("state")).draft.id, guest.id);
+    const merged = await call("login", { ...credentials, keep });
+    assert.equal(merged.draft.id, keep === "account" ? account.id : guest.id);
+    assert.equal(merged.member, true);
+    await db.assessment.delete({ where: { draft: user.id } });
+  }
   if (process.env.BROWSER_TEST) {
     process.env.TEST_URL = url;
     await import("./browser.mjs");
