@@ -2,9 +2,9 @@
 
 [![自动化测试](https://github.com/Dor1ng/zhiheng/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Dor1ng/zhiheng/actions/workflows/test.yml)
 
-**[打开公网评审站](https://43.136.89.131:8443/)**　选择「登录 → 一键体验演示」即可免邮箱体验。评审站也支持邮箱验证。请使用 8443 端口，正式站未开放模拟支付。
+**[打开公网评审站](https://43.136.89.131:8443/)**　选择「登录 → 一键体验演示」即可免邮箱体验。评审也支持邮箱验证。请使用 8443 端口，正式版本未开放模拟支付。
 
-游客可以完成减重、增重或维持体重测评，查看摘要和历史记录。确认绑定后，注册账户可以通过模拟支付解锁完整报告。预测是规则估算，仅供产品演示。请使用虚构资料。
+游客可以完成减重、增重或维持体重测评，查看摘要和历史记录。确认绑定后，注册账户可以通过模拟支付解锁完整报告。
 
 [接口手册](API.md) · [数据库结构](prisma/schema.prisma) · [AI 协作复盘](AI-REVIEW.md) · [评审清单](DELIVERY.md)
 
@@ -17,9 +17,9 @@ npm.cmd ci
 npm.cmd run local
 ~~~
 
-打开 [知衡首页](http://127.0.0.1:3017)。脚本自动启动本机 PostgreSQL（55438），应用 Prisma 迁移并启动 Next.js。数据保存在 .pg-local，重启可继续使用。再次启动只需第二条命令。保持终端开启，结束时按 Ctrl+C。
+打开 [知衡首页](http://127.0.0.1:3017)。脚本自动启动本机 PostgreSQL（55438），应用 Prisma 迁移并启动 Next.js。数据保存在 .pg-local，重启可继续使用。再次启动请使用第二条命令。默认保持终端开启，按 Ctrl+C结束。
 
-本地开发验证码写入 `.env.outbox/小写邮箱.txt`，不发邮件，也无法证明邮箱归属。请勿对外开放开发服务或数据库。
+本地开发验证码写入 `.env.outbox/小写邮箱.txt`，不会发送邮件。
 
 正式邮件登录、人机验证、反向代理限流与数据清理见 [部署说明](deploy/ACCOUNTS.md)。
 
@@ -32,7 +32,7 @@ npm.cmd run build
 npm.cmd run demo
 ~~~
 
-打开 [演示站](http://127.0.0.1:3018)。脚本使用独立的 .pg-demo 数据库（55436）和 demo_sid Cookie。点击登录后确认绑定，系统为本次访问创建独立临时账户。没有邮件或真实支付，退出后无法找回。该站与 3017 的数据互不相通。
+打开 [演示站](http://127.0.0.1:3018)。脚本使用独立的 .pg-demo 数据库（55436）和 demo_sid Cookie。点击登录后确认绑定，系统为本次访问创建独立临时账户，没有邮件或真实支付，退出后无法找回。
 
 正式部署演示环境需要单独的 PostgreSQL 和 HTTPS。设置 DATABASE_URL 和 ZHIHENG_DEMO=1，运行 npx prisma migrate deploy、npm run build 和 npm start。公网绝不能设置 DEMO_LOOPBACK 或 LOCAL_LOGIN。普通生产模式默认关闭模拟登录与模拟支付。不要将演示服务连接真实用户库。
 
@@ -42,7 +42,7 @@ npm.cmd run demo
 
 使用 `python deploy/package-review.py` 生成独立安装包。评审站容器项目名为 zhiheng-demo，镜像为 zhiheng-review:dual，反向代理仅绑定 127.0.0.1:8081。安装包不含 .env 和测试邮件模块。部署前先核对 deploy/review-env.py 及 deploy/review-site.conf 的路径、IP 和证书位置。
 
-## 五分钟验收
+## 验收流程
 
 1. 用无痕窗口开始减重测评，选择 25 岁男性、175 cm、80 kg。中途刷新，确认能续填。目标填写 72 kg，完成剩余问题并核对答案。
 2. 提交后查看免费摘要。在 3018 点击登录并确认绑定。若用 3017，可用 demo@example.org 和 `.env.outbox/demo@example.org.txt` 里的验证码，勾选绑定游客记录。
@@ -53,21 +53,21 @@ npm.cmd run demo
 
 减重或增重在目标体重页设置，维持在当前体重页设置。默认自动安排，支持 1～104 周。保存对应体重题时随 save 传整数 weeks，0 表示自动。日期以北京时间的提交日计算。可在确认页修改。
 
-示例使用 175 cm、80 kg 减至 72 kg。选择 8 周时，第 56 天是检查点，计划仍用 112 天。选择 24 周时计划用 168 天。会员报告实线显示分阶段计划，虚线作匀速对照。维持或仅适用观察的用户只看到回顾日期。原有报告继续按保存时的版本展示。
+示例使用 175 cm、80 kg 减至 72 kg。选择 8 周时，第 56 天是检查点，计划仍用 112 天。选择 24 周时计划用 168 天。会员报告实线显示分阶段计划， 维持或仅适用观察的用户只看到回顾日期。原有报告继续按保存时的版本展示。
 
 交互参考 [NIDDK Body Weight Planner](https://www.niddk.nih.gov/bwp) 的期限选择以及 [MyFitnessPal](https://support.myfitnesspal.com/hc/en-us/articles/360032625391-How-does-MyFitnessPal-calculate-my-initial-goals/) 的每周变化量。知衡采用独立的演示规则，未复现其代谢模型。
 
 ## 个人中心与会员报告
 
-减重和增重问卷共 16 题，维持体重跳过目标体重，共 15 题。第三版用因忙漏餐、午晚餐蔬菜、含糖饮料和有氧折合时间替换四道旧题。已有记录保留原始数据，沿用时重新询问这四题。旧版报告未采集的指标显示为未填写。
+减重和增重问卷共 16 题，维持体重跳过目标体重，共 15 题。
 
 免费摘要展示 BMI、目标差距、优先行动、选择理由和完成标准。会员可以查看能量构成、进度模拟或维持期观察、五项行为反馈和首周计划。三次尝试后直接对照报告选下一步，点击次数分支只改变本页显示，不上传或保存。打印时保留所有分支。估算条件不满足时保留基础提示，不提供付费预测。详见[问卷与反馈设计依据](ASSESSMENT.md)。
 
-右上角进入个人中心（会员显示会员中心）。资料取自最近一次完成的问卷，可按目标筛选及切换时间排序。删除前核对时间与目标。确认后服务端在同一事务中删除该报告与对应答案，不能恢复。其他报告、未完成的草稿和会员状态不受影响。
+右上角进入个人中心（会员显示会员中心）。资料取自最近一次完成的问卷，可按目标筛选及切换时间排序。删除前核对时间与目标。确认后服务端在同一事务中删除该报告与对应答案，不能恢复。
 
-## 公网支付重放
+## 公网支付临时会话
 
-评审附件提供三组独立的临时会话。A 组保留免费摘要，B 组已支付，C 组用于模拟回调。请在会话有效期内用 Bash 执行下面的 cURL 命令。将附件中的 sessionId 填入 SID，reportId 填入 REPORT，orderId 填入 ORDER。脚本先读取报告，再向 C 组的同一订单提交两次回调。请勿公开实际凭据。
+评审附件提供三组独立的临时会话。A 组保留免费摘要，B 组已支付，C 组用于模拟回调。请在会话有效期内用 Bash 执行下面的 cURL 命令。将附件中的 sessionId 填入 SID，reportId 填入 REPORT，orderId 填入 ORDER。脚本先读取报告，再向 C 组的同一订单提交两次回调。
 
 ~~~bash
 BASE='https://43.136.89.131:8443'
@@ -97,7 +97,7 @@ A 组应返回 `locked:true`，且没有 `full`。B 组返回 `locked:false` 和
 
 ### 支付中断后如何恢复
 
-网页在调用 `/pay` 前将订单号写入当前标签页的 sessionStorage。若请求中断或支付成功后响应丢失，在同一标签页刷新并点击「核对原订单」。页面通过 `GET /api/orders/{id}` 查询订单归属与状态。已支付时重新读取会员权益，待支付时由用户确认后重试原单。核对期间暂不提供新套餐入口。退出登录或关闭标签页后不保证恢复，跨设备和在其他标签页主动新建的订单也不合并。
+网页在调用 `/pay` 前将订单号写入当前标签页的 sessionStorage。若请求中断或支付成功后响应丢失，在同一标签页刷新并点击「核对原订单」。页面通过 `GET /api/orders/{id}` 查询订单归属与状态。已支付时重新读取会员权益，待支付时由用户确认后重试原单。核对期间暂不提供新套餐入口。
 
 ## 本机独立重放支付
 
@@ -120,7 +120,7 @@ $body = @{orderId=$free.orderId} | ConvertTo-Json -Compress
 curl.exe -fsS -b $cookie $url | ConvertFrom-Json | Select-Object locked,full
 ~~~
 
-预期 paid 有 full。free 首次 locked 为 true，响应中没有 full。支付两次的 until 完全相同。支付后再次查询 free，locked 为 false 且包含 full。线上验收时用线上独立生成的测试会话与对应公网地址，不能沿用本机凭据。
+预期 paid 有 full。free 首次 locked 为 true，响应中没有 full。支付两次的 until 完全相同。支付后再次查询 free，locked 为 false 且包含 full。线上验收时用线上独立生成的测试会话与对应公网地址。
 
 ## 架构与数据库
 
@@ -135,7 +135,7 @@ erDiagram
     User ||--o| Subscription : holds
 ~~~
 
-[详细关系图](DELIVERY.md#数据模型) 包含独立的验证码和配额表。数据库定义见 [Prisma schema](prisma/schema.prisma)。报告内容由服务端按会员状态筛选，免费响应不含 full。
+[详细关系图](DELIVERY.md#数据模型) 包含独立的验证码和配额表。数据库定义见 [Prisma schema](prisma/schema.prisma)。
 
 ## 测试与边界
 
@@ -149,7 +149,7 @@ erDiagram
 | browser.mjs | 390 px 减重、768 px 增重与 1366 px 维持、刷新、改答案、登录、解锁、报告删除 | 覆盖真实用户路径与不同分支 |
 | verify-demo.mjs | 生产构建下一键体验和邮箱登录（模拟 SMTP）、独立会话、免费与已付费报告、浏览器流程 | 防止开发模式通过但生产模式无法完成支付 |
 
-[GitHub Actions](.github/workflows/test.yml) 在 push 与 pull request 上使用 PostgreSQL 16。若本地有单独的测试 DATABASE_URL，可在迁移和构建后执行 node verify-demo.mjs，要求 3988 未被占用。该脚本会创建虚构记录，只用于测试库。
+[GitHub Actions](.github/workflows/test.yml) 在 push 与 pull request 上使用 PostgreSQL 16。若本地有单独的测试 DATABASE_URL，可在迁移和构建后执行 node verify-demo.mjs，要求 3988 未被占用。该脚本会创建虚构记录，用于测试库。
 
 ### 尚未覆盖的场景与原因
 
